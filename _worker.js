@@ -2185,12 +2185,13 @@ async function forwardataTCP(host, portNum, rawData, ws, respHeader, remoteConnW
 	const ctx代理全局 = 反代上下文.代理全局 !== undefined ? 反代上下文.代理全局 : false;
 	const ctx代理参数 = 反代上下文.代理参数 || {};
 	const ctx反代兜底 = 反代上下文.反代兜底 !== undefined ? 反代上下文.反代兜底 : true;
+	const ctx强制反代 = 反代上下文.强制反代 === true;
 	let 反代数组索引 = 0;
-	log(`[TCP转发] 目标: ${host}:${portNum} | 反代IP: ${ctx反代IP} | 反代兜底: ${ctx反代兜底 ? '是' : '否'} | 反代类型: ${ctx代理类型 || 'proxyip'} | 全局: ${ctx代理全局 ? '是' : '否'}`);
+	log(`[TCP转发] 目标: ${host}:${portNum} | 反代IP: ${ctx反代IP} | 反代兜底: ${ctx反代兜底 ? '是' : '否'} | 反代类型: ${ctx代理类型 || 'proxyip'} | 全局: ${ctx代理全局 ? '是' : '否'} | 强制PROXYIP: ${ctx强制反代 ? '是' : '否'}`);
 	const 连接超时毫秒 = 1000;
 	let 已通过代理发送首包 = false;
 	const TCP连接 = 创建请求TCP连接器(request);
-	const 使用木马反代 = 允许木马反代 && (反代上下文.木马反代地址 || null);
+	const 使用木马反代 = !ctx强制反代 && 允许木马反代 && (反代上下文.木马反代地址 || null);
 	const 木马反代目标 = 使用木马反代 ? 反代上下文.木马反代地址 : null;
 	const 木马反代握手数据 = 使用木马反代 ? 提取木马反代握手数据(木马反代首包数据, rawData) : null;
 	let 待发送响应头 = respHeader;
@@ -2416,8 +2417,10 @@ async function forwardataTCP(host, portNum, rawData, ws, respHeader, remoteConnW
 					}
 				} else {
 					log(`[反代连接] 代理到: ${host}:${portNum}`);
+					if (ctx强制反代 && !ctx反代IP) throw new Error('[强制反代] PROXYIP 缺失或无效，连接终止。');
 					const 所有反代数组 = await 解析地址端口(ctx反代IP, host, yourUUID);
-					newSocket = await connectProxyIP(`${特征码字典[0]}.tp1.${特征码字典[2]}.xyz`, 1, 本次首包数据, 所有反代数组, ctx反代兜底);
+					if (ctx强制反代 && 所有反代数组.length === 0) throw new Error('[强制反代] PROXYIP 缺失或无效，连接终止。');
+					newSocket = await connectProxyIP(`${特征码字典[0]}.tp1.${特征码字典[2]}.xyz`, 1, 本次首包数据, 所有反代数组, ctx强制反代 ? false : ctx反代兜底);
 				}
 				await 安装当前连接(newSocket, 当前连接世代, downlinkDrain);
 				if (本次发送首包) 已通过代理发送首包 = true;
@@ -2442,7 +2445,11 @@ async function forwardataTCP(host, portNum, rawData, ws, respHeader, remoteConnW
 	}
 	remoteConnWrapper.retryConnect = async () => connecttoPry(!已通过代理发送首包);
 
-	if (ctx代理类型 && (ctx代理全局 || SOCKS5白名单.some(p => new RegExp(`^${p.replace(/\*/g, '.*')}$`, 'i').test(host)))) {
+	if (ctx强制反代) {
+		log(`[TCP转发] 强制 PROXYIP，跳过 Cloudflare TCP 直连`);
+		await connecttoPry();
+		if (仅建立连接) return remoteConnWrapper.socket;
+	} else if (ctx代理类型 && (ctx代理全局 || SOCKS5白名单.some(p => new RegExp(`^${p.replace(/\*/g, '.*')}$`, 'i').test(host)))) {
 		log(`[TCP转发] 启用 SOCKS5/HTTP/HTTPS/TURN/SSTP 全局代理`);
 		try {
 			await connecttoPry();
@@ -5629,7 +5636,7 @@ function 组合节点路径(基础路径, 路径反代参数, 反代查询参数
 function 构建MihomoFallback节点(config, name, proxyIP) {
 	const host = config.HOST;
 	const tls = config.TLS !== false;
-	const path = 组合节点路径(config.PATH || '/', config.反代.路径模板.PROXYIP.replace('{{IP:PORT}}', proxyIP), '', config.启用0RTT);
+	const path = 组合节点路径(config.PATH || '/', `forceproxyip=${proxyIP}`, '', config.启用0RTT);
 	const node = {
 		name, type: 'v' + 'le' + 'ss', server: host,
 		port: Number(config.PORT || (tls ? 443 : 80)), uuid: config.UUID,
@@ -6285,8 +6292,8 @@ async function 反代参数获取(url, uuid, 默认反代IP = '', 默认反代�
 	const { searchParams } = url;
 	const pathname = decodeURIComponent(url.pathname);
 	const pathLower = pathname.toLowerCase();
-	let 反代IP = 默认反代IP, 启用SOCKS5反代 = null, 启用SOCKS5全局反代 = false, 我的SOCKS5账号 = '', parsedSocks5Address = {}, 启用反代兜底 = 默认反代兜底;
-	const 反代上下文 = { 木马反代地址: null, 反代IP, 代理类型: null, 代理账号: '', 代理全局: false, 代理参数: {}, 反代兜底: 启用反代兜底 };
+	let 反代IP = 默认反代IP, 启用SOCKS5反代 = null, 启用SOCKS5全局反代 = false, 我的SOCKS5账号 = '', parsedSocks5Address = {}, 启用反代兜底 = 默认反代兜底, 启用强制反代 = false;
+	const 反代上下文 = { 木马反代地址: null, 反代IP, 代理类型: null, 代理账号: '', 代理全局: false, 代理参数: {}, 反代兜底: 启用反代兜底, 强制反代: false };
 	const 保存快照 = () => {
 		反代上下文.反代IP = 反代IP;
 		反代上下文.代理类型 = 启用SOCKS5反代;
@@ -6294,6 +6301,7 @@ async function 反代参数获取(url, uuid, 默认反代IP = '', 默认反代�
 		反代上下文.代理全局 = 启用SOCKS5全局反代;
 		反代上下文.代理参数 = { ...parsedSocks5Address };
 		反代上下文.反代兜底 = 启用反代兜底;
+		反代上下文.强制反代 = 启用强制反代;
 	};
 
 	const 链式代理路径匹配 = pathname.match(/\/video\/(.+)$/i);
@@ -6355,6 +6363,19 @@ async function 反代参数获取(url, uuid, 默认反代IP = '', 默认反代�
 		const 斜杠索引 = 协议拆分[1].indexOf('/');
 		return 斜杠索引 > 0 ? `${协议拆分[0]}://${协议拆分[1].slice(0, 斜杠索引)}` : 值;
 	};
+
+	const 强制反代路径匹配 = /\/forceproxyip=([^?#\s]*)/i.exec(pathname);
+	if (强制反代路径匹配) {
+		反代IP = 提取路径值(强制反代路径匹配[1]);
+		const 强制反代地址匹配 = /^(?:\[[\da-fA-F:]+\]|[^:\/\s,]+)(?::(\d+))?$/.exec(反代IP);
+		const 强制反代端口 = 强制反代地址匹配?.[1] === undefined ? null : Number(强制反代地址匹配[1]);
+		if (!强制反代地址匹配 || (强制反代端口 !== null && (强制反代端口 < 1 || 强制反代端口 > 65535))) 反代IP = '';
+		启用SOCKS5反代 = null;
+		启用反代兜底 = false;
+		启用强制反代 = true;
+		保存快照();
+		return 反代上下文;
+	}
 
 	const 木马路径匹配 = new RegExp('\\/' + 'tr' + 'ojan' + '=([^?#\\s]+)', 'i').exec(pathname);
 	if (木马路径匹配) {
